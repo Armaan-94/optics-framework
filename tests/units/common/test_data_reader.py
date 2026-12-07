@@ -1,8 +1,13 @@
+import csv
+import io
+
 import pytest
 
+from optics_framework.common.error import Code, OpticsError
 from optics_framework.common.runner.data_reader import (
     CSVDataReader,
     YAMLDataReader,
+    csv_rows,
     parse_module_step,
 )
 from optics_framework.common.runner.printers import NullResultPrinter
@@ -30,6 +35,34 @@ class TestCSVDataReader:
     ])
     def test_cells_past_the_header_are_kept_in_order(self, tmp_path, content, read, expected):
         assert getattr(self.reader, read)(_write(tmp_path, "f.csv", content)) == expected
+
+    @pytest.mark.parametrize(("name", "header", "read"), [
+        ("elements.csv", "Element_Name,Element_ID", "read_elements"),
+        ("test_cases.csv", "test_case,test_step", "read_test_cases"),
+    ])
+    def test_a_cell_over_the_csv_field_limit_names_the_file_and_line(self, tmp_path, name, header, read):
+        path = _write(tmp_path, name, f"{header}\nok,Ok\nbig,text={'x' * 200_000}\n")
+
+        read_file = getattr(self.reader, read)
+
+        with pytest.raises(OpticsError, match=rf"{name}, line 3: field larger than field limit") as refused:
+            read_file(path)
+
+        assert refused.value.code == Code.E0503
+
+
+class TestCsvRowsFieldLimit:
+    def test_a_cell_over_the_limit_is_a_csv_error_that_names_the_source_and_line(self):
+        lines = io.StringIO(f"module_name,module_step\nM,Open\nM,{'x' * 200_000}\n")
+
+        with pytest.raises(csv.Error, match=r"modules_csv, line 3: field larger than field limit"):
+            csv_rows(lines, "modules_csv")
+
+    def test_a_header_over_the_limit_is_reported_at_line_1(self):
+        lines = io.StringIO("x" * 200_000 + "\n")
+
+        with pytest.raises(csv.Error, match=r"CSV text, line 1: field larger than field limit"):
+            csv_rows(lines)
 
 
 class TestAnEmptyParamCell:
